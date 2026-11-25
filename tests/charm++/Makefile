@@ -11,6 +11,7 @@ DIRS = \
   load_balancing \
   ckpt_restart \
   restart_manual_lb \
+  ckpt_inflight \
   delegation \
   sdag \
   ckAllocSysMsgTest \
