@@ -341,6 +341,7 @@ static void shmAbort();
 static void shmCleanup();
 static void ipcHandleCreate();
 static void ipcHandleOpen();
+static int* shmOpenFailedFlag();
 
 #if CMK_CUDA && CMK_LBDB_ON
 
@@ -1977,6 +1978,24 @@ static void shmInit() {
   if (CmiMyRank() == 0) {
     if (!CmiInCommThread()) ipcHandleOpen(); // Open hapi IPC handles for accessing other processes' device memory
   }
+
+  // Sender and receiver pick IPC independently, so the whole host must agree
+  CmiBarrier();
+  if (CmiMyRank() == 0 && __atomic_load_n(shmOpenFailedFlag(), __ATOMIC_ACQUIRE)) {
+    if (CmiMyNodeRankLocal() == 0)
+      CmiPrintf("HAPI> +gpushm is off on host %d: a process there cannot open "
+          "another's GPU communication buffer (every process must have access to "
+          "all of the host's GPUs); its processes communicate through the network\n",
+          CmiPhysicalNodeID(CmiMyPe()));
+    shmCleanup();
+    CsvAccess(gpu_manager).use_shm = false;
+  }
+  CmiNodeBarrier();
+}
+
+static int* shmOpenFailedFlag() {
+  GPUManager& csv_gpu_manager = CsvAccess(gpu_manager);
+  return (int*)((char*)csv_gpu_manager.shm_ptr + csv_gpu_manager.shm_size - sizeof(int));
 }
 
 static void shmSetup() {
@@ -1992,7 +2011,8 @@ static void shmSetup() {
   csv_gpu_manager.shm_chunk_size = sizeof(hapiIpcMemHandle_t) +
       sizeof(hapi_ipc_event_shared) * csv_gpu_manager.hapi_ipc_event_pool_size_total;
   csv_gpu_manager.shm_size = csv_gpu_manager.shm_chunk_size *
-    csv_gpu_manager.device_count * ((CmiNumNodes() / CmiNumPhysicalNodes()));
+    csv_gpu_manager.device_count * ((CmiNumNodes() / CmiNumPhysicalNodes())) +
+    sizeof(int); // shmOpenFailedFlag
 }
 
 // Create POSIX shared memory region accessible to all processes on the same host
@@ -2180,8 +2200,12 @@ static void ipcHandleOpen() {
       hapiIpcMemHandle_t* shm_mem_handle =
         (hapiIpcMemHandle_t*)((char*)csv_gpu_manager.shm_ptr
             + csv_gpu_manager.shm_chunk_size * device_index);
-      hapiCheck(hapiIpcOpenMemHandle(&cur_device_info.buffer, *shm_mem_handle,
-            hapiIpcMemLazyEnablePeerAccess));
+      if (hapiIpcOpenMemHandle(&cur_device_info.buffer, *shm_mem_handle,
+            hapiIpcMemLazyEnablePeerAccess) != hapiSuccess) {
+        (void)hapiGetLastError();
+        __atomic_store_n(shmOpenFailedFlag(), 1, __ATOMIC_RELEASE);
+        return;
+      }
 
       // Open event handles
       hapi_ipc_event_shared* shm_event_shared =

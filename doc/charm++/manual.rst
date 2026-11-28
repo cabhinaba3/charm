@@ -10448,6 +10448,16 @@ RDMA-get path it was **slower** for messages between 2 and 16 KB, so treat
 it as something to measure on the message sizes an application actually
 sends rather than as the setting to turn on.
 
+``+gpushm`` needs every process on a host to have access to all of the
+GPUs used on that host, because each process opens the communication
+buffers on the other processes' GPUs. When the scheduler confines each
+process to its own GPU device (as Slurm does with ``--gpus-per-task=1``
+where it constrains devices), the buffers cannot be opened: the runtime
+prints ``HAPI> +gpushm is off on host ...`` once for that host, and its
+processes communicate through the network interface as they do without
+the flag. To use the shared-memory path, give every process access to all
+of the host's GPUs (for example ``--gpus=N --gpu-bind=none``).
+
 Examples and benchmarks of the direct GPU messaging feature can be found in
 ``examples/charm++/cuda/gpudirect`` and ``benchmarks/charm++/cuda/gpudirect``.
 Note that these codes construct their ``CkDeviceBuffer`` arguments without a
