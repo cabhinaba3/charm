@@ -64,6 +64,7 @@ DIRS = \
   objid_bindasync \
   objid_boundmany \
   objid_elem0 \
+  objid_homebuffer \
   collide \
   objloads \
   qd \
